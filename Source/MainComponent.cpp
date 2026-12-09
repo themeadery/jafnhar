@@ -1015,12 +1015,47 @@ void MainComponent::mouseDown(const juce::MouseEvent& event)
     volumeLearnBtn.setButtonText("L");
 
     if (event.y < juce::roundToInt(40.0f * uiScale))
+    {
+        isDraggingWindow = true;
         windowDragger.startDraggingComponent(getTopLevelComponent(), event);
+    }
 }
 
 void MainComponent::mouseDrag(const juce::MouseEvent& event)
 {
     windowDragger.dragComponent(getTopLevelComponent(), event, nullptr);
+}
+
+void MainComponent::mouseUp(const juce::MouseEvent&)
+{
+    if (isDraggingWindow)
+    {
+        isDraggingWindow = false;
+        if (auto* dw = findParentComponentOfClass<juce::DocumentWindow>())
+            saveWindowState(dw->getWindowStateAsString());
+    }
+}
+
+juce::String MainComponent::getSavedWindowState() const
+{
+    if (auto* props = const_cast<juce::ApplicationProperties&>(appProperties).getUserSettings())
+        return props->getValue("windowState");
+    return {};
+}
+
+void MainComponent::saveWindowState(const juce::String& state)
+{
+    if (state.isEmpty())
+        return;
+
+    if (auto* props = appProperties.getUserSettings())
+    {
+        if (props->getValue("windowState") != state)
+        {
+            props->setValue("windowState", state);
+            appProperties.saveIfNeeded();
+        }
+    }
 }
 
 bool MainComponent::keyPressed(const juce::KeyPress& key)
@@ -1285,7 +1320,10 @@ void MainComponent::setUIScale(float scale)
     uiScale = scale;
     spdlog::info("UI scale: {}%", juce::roundToInt(scale * 100.0f));
     if (auto* dw = findParentComponentOfClass<juce::DocumentWindow>())
+    {
         dw->setSize(juce::roundToInt(1280.0f * scale), juce::roundToInt(536.0f * scale));
+        saveWindowState(dw->getWindowStateAsString());
+    }
     appProperties.getUserSettings()->setValue("uiScale", (double)scale);
     appProperties.saveIfNeeded();
     resized();

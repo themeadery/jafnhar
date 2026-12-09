@@ -8,6 +8,7 @@
 
 #include <JuceHeader.h>
 #include "MainComponent.h"
+#include "Logger.h"
 
 //==============================================================================
 class jafnharApplication  : public juce::JUCEApplication
@@ -66,16 +67,36 @@ public:
         {
             setTitleBarHeight (0);
 
-            setContentOwned (new MainComponent(), true);
+            auto* mc = new MainComponent();
+            setContentOwned (mc, true);
 
            #if JUCE_IOS || JUCE_ANDROID
             setFullScreen (true);
            #else
             setResizable (false, false);
-            centreWithSize (getWidth(), getHeight());
+            const int targetW = mc->getWidth();
+            const int targetH = mc->getHeight();
+            const auto savedState = mc->getSavedWindowState();
+
+            if (savedState.isNotEmpty() && restoreWindowStateFromString (savedState))
+            {
+                setSize (targetW, targetH);
+                spdlog::info ("Restored window state: '{}' (sized to {}x{})",
+                              savedState.toStdString(), targetW, targetH);
+            }
+            else
+            {
+                centreWithSize (targetW, targetH);
+            }
            #endif
 
             setVisible (true);
+        }
+
+        ~MainWindow() override
+        {
+            if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
+                mc->saveWindowState (getWindowStateAsString());
         }
 
         juce::BorderSize<int> getContentComponentBorder() const override

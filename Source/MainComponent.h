@@ -34,7 +34,11 @@ public:
     void handleIncomingMidiMessage(juce::MidiInput* source, const juce::MidiMessage& message) override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
+    void mouseUp(const juce::MouseEvent& event) override;
     bool keyPressed(const juce::KeyPress& key) override;
+
+    juce::String getSavedWindowState() const;
+    void saveWindowState(const juce::String& state);
 
 private:
     class GearButton : public juce::Component
@@ -319,6 +323,7 @@ private:
     juce::String lastDeviceName;
     juce::String lastMidiDeviceName;
     juce::ComponentDragger windowDragger;
+    bool isDraggingWindow = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };
