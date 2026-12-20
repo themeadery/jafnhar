@@ -1274,13 +1274,24 @@ void MainComponent::tryReconnectAsioDevice()
 
     const auto error = deviceManager.setAudioDeviceSetup(setup, true);
     if (error.isNotEmpty())
-        spdlog::warn("ASIO reconnect failed for '{}': {}", deviceName.toStdString(), error.toStdString());
+    {
+        if (! asioReconnectWarningLogged)
+        {
+            spdlog::warn("ASIO reconnect failed for '{}': {}. Retrying every 2 seconds indefinitely.",
+                         deviceName.toStdString(), error.toStdString());
+            asioReconnectWarningLogged = true;
+        }
+    }
     else
+    {
+        asioReconnectWarningLogged = false;
         spdlog::info("ASIO device reconnected: {}", deviceName.toStdString());
+    }
 }
 
 void MainComponent::selectAsioDevice(const juce::String& deviceName)
 {
+    asioReconnectWarningLogged = false;
     deviceManager.setCurrentAudioDeviceType("ASIO", true);
 
     if (deviceName.isEmpty())

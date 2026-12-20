@@ -324,6 +324,7 @@ private:
     float uiScale = 1.0f;
     bool noDeviceLogged = false;
     std::atomic<bool> audioProcessingReady { false };
+    bool asioReconnectWarningLogged = false;
     juce::uint32 lastAudioDeviceRetryMs = 0;
     juce::CriticalSection audioDeviceStateLock;
     juce::String activeAudioDeviceName;
