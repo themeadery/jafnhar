@@ -303,6 +303,8 @@ MainComponent::MainComponent()
     };
     addAndMakeVisible(volumeLearnBtn);
 
+    deviceManager.addChangeListener(this);
+
     // Some platforms require permissions to open input channels so request that here
     if (juce::RuntimePermissions::isRequired (juce::RuntimePermissions::recordAudio)
         && ! juce::RuntimePermissions::isGranted (juce::RuntimePermissions::recordAudio))
@@ -378,16 +380,15 @@ MainComponent::MainComponent()
         menu.addSubMenu("ASIO Device", asioMenu);
 
         menu.showMenuAsync(juce::PopupMenu::Options().withMinimumWidth(100),
-            [this](int result) {
+            [this, asioNames](int result) {
                 if (result >= 2000) {
                     if (result == 2000)
                         selectAsioDevice({});
                     else
                     {
-                        auto names = getAsioDeviceNames();
                         auto idx = result - 2001;
-                        if (idx < names.size())
-                            selectAsioDevice(names[idx]);
+                        if (idx < asioNames.size())
+                            selectAsioDevice(asioNames[idx]);
                     }
                 }
                 else if (result >= 1000) {
@@ -431,6 +432,7 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     spdlog::info("Shutting down");
+    deviceManager.removeChangeListener(this);
     // This shuts down the audio device and clears the audio source.
     shutdownAudio();
     appProperties.saveIfNeeded();
@@ -439,13 +441,35 @@ MainComponent::~MainComponent()
 //==============================================================================
 void MainComponent::prepareToPlay (int samplesPerBlockExpected, double sampleRate)
 {
-    auto* dev = deviceManager.getCurrentAudioDevice();
-    spdlog::info("Audio device: '{}' @ {:.0f} Hz, block {}, {} in / {} out",
-                 dev ? dev->getName().toStdString() : "none",
-                 sampleRate,
-                 samplesPerBlockExpected,
-                 dev ? dev->getActiveInputChannels().countNumberOfSetBits() : 0,
-                 dev ? dev->getActiveOutputChannels().countNumberOfSetBits() : 0);
+    audioProcessingReady.store(false, std::memory_order_release);
+
+    if (! std::isfinite(sampleRate) || sampleRate <= 0.0 || samplesPerBlockExpected <= 0)
+    {
+        {
+            const juce::ScopedLock lock(audioDeviceStateLock);
+            activeAudioDeviceName.clear();
+        }
+        spdlog::error("Audio device supplied invalid prepare parameters: {} Hz, block {}",
+                      sampleRate, samplesPerBlockExpected);
+        return;
+    }
+
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    auto activeName = setup.outputDeviceName.isNotEmpty() ? setup.outputDeviceName
+                                                          : setup.inputDeviceName;
+    if (activeName.isEmpty())
+        activeName = "Audio device active";
+
+    {
+        const juce::ScopedLock lock(audioDeviceStateLock);
+        activeAudioDeviceName = activeName;
+        if (deviceManager.getCurrentAudioDeviceType() == "ASIO"
+            && (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty()))
+            asioReconnectDeviceName = activeName;
+    }
+
+    spdlog::info("Audio device '{}': @ {:.0f} Hz, block {}",
+                 activeName.toStdString(), sampleRate, samplesPerBlockExpected);
 
     currentSampleRate = sampleRate;
     spec.sampleRate = sampleRate;
@@ -460,10 +484,19 @@ void MainComponent::prepareToPlay (int samplesPerBlockExpected, double sampleRat
     loudnessNormalizer.setTargets(loudTargetI, loudTargetLra, loudTargetTp);
 
     initializeISO226Filter(sampleRate);
+    audioProcessingReady.store(true, std::memory_order_release);
 }
 
 void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill)
 {
+    if (bufferToFill.buffer == nullptr
+        || bufferToFill.buffer->getNumChannels() < 6
+        || ! audioProcessingReady.load(std::memory_order_acquire))
+    {
+        bufferToFill.clearActiveBufferRegion();
+        return;
+    }
+
     // input channel meters
     for (int ch = 0; ch < 6; ++ch)
     {
@@ -554,10 +587,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
 
 void MainComponent::releaseResources()
 {
-    // This will be called when the audio device stops, or when it is being
-    // restarted due to a setting change.
-
-    // For more details, see the help for AudioProcessor::releaseResources()
+    audioProcessingReady.store(false, std::memory_order_release);
+    const juce::ScopedLock lock(audioDeviceStateLock);
+    activeAudioDeviceName.clear();
 }
 
 //==============================================================================
@@ -570,14 +602,18 @@ void MainComponent::paint (juce::Graphics& g)
 
     g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
 
-    auto* device = deviceManager.getCurrentAudioDevice();
-    if (device)
+    juce::String deviceName;
     {
-        auto name = device->getName();
-        if (name != lastDeviceName)
+        const juce::ScopedLock lock(audioDeviceStateLock);
+        deviceName = activeAudioDeviceName;
+    }
+
+    if (deviceName.isNotEmpty())
+    {
+        if (deviceName != lastDeviceName)
         {
-            spdlog::info("Audio device found: {}", name.toStdString());
-            lastDeviceName = name;
+            spdlog::info("Audio device found: {}", deviceName.toStdString());
+            lastDeviceName = deviceName;
         }
         noDeviceLogged = false;
     }
@@ -588,7 +624,7 @@ void MainComponent::paint (juce::Graphics& g)
         lastDeviceName = {};
     }
 
-    juce::String info = device ? device->getName() : "No device";
+    juce::String info = deviceName.isNotEmpty() ? deviceName : "No device";
     g.setColour (juce::Colours::white);
     g.drawText (info, 10, 10, 300, 20, juce::Justification::left);
 
@@ -1058,6 +1094,12 @@ void MainComponent::saveWindowState(const juce::String& state)
     }
 }
 
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
+{
+    if (source == &deviceManager)
+        repaint();
+}
+
 bool MainComponent::keyPressed(const juce::KeyPress& key)
 {
     if (key.getKeyCode() == 'b' || key.getKeyCode() == 'B')
@@ -1070,13 +1112,26 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
 
 void MainComponent::timerCallback()
 {
+    const bool audioActive = audioProcessingReady.load(std::memory_order_acquire);
+    if (! audioActive)
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - lastAudioDeviceRetryMs >= 2000)
+        {
+            lastAudioDeviceRetryMs = now;
+            tryReconnectAsioDevice();
+        }
+    }
+
     updateSpectrum();
     updateLoudnessReadouts();
 
     for (int ch = 0; ch < 6; ++ch)
     {
-        meterInDisp[ch]  = smoothBallistic (meterInDisp[ch],  inputLevels[ch],  meterAttackCoeff, meterReleaseCoeff);
-        meterOutDisp[ch] = smoothBallistic (meterOutDisp[ch], outputLevels[ch], meterAttackCoeff, meterReleaseCoeff);
+        const float inputTarget = audioActive ? inputLevels[ch] : 0.0f;
+        const float outputTarget = audioActive ? outputLevels[ch] : 0.0f;
+        meterInDisp[ch]  = smoothBallistic (meterInDisp[ch],  inputTarget,  meterAttackCoeff, meterReleaseCoeff);
+        meterOutDisp[ch] = smoothBallistic (meterOutDisp[ch], outputTarget, meterAttackCoeff, meterReleaseCoeff);
 
         updatePeakHold (meterInPeak[ch],  meterInPeakHold[ch],  meterInDisp[ch]);
         updatePeakHold (meterOutPeak[ch], meterOutPeakHold[ch], meterOutDisp[ch]);
@@ -1179,6 +1234,51 @@ juce::StringArray MainComponent::getAsioDeviceNames()
     return {};
 }
 
+void MainComponent::tryReconnectAsioDevice()
+{
+    if (deviceManager.getCurrentAudioDeviceType() != "ASIO")
+        return;
+
+    juce::AudioIODeviceType* asioType = nullptr;
+    for (auto* type : deviceManager.getAvailableDeviceTypes())
+    {
+        if (type->getTypeName() == "ASIO")
+        {
+            asioType = type;
+            break;
+        }
+    }
+
+    if (asioType == nullptr)
+        return;
+
+    asioType->scanForDevices();
+    const auto names = asioType->getDeviceNames(false);
+    auto deviceName = selectedAsioDeviceName;
+    if (deviceName.isEmpty())
+    {
+        const juce::ScopedLock lock(audioDeviceStateLock);
+        deviceName = asioReconnectDeviceName;
+    }
+
+    if (deviceName.isEmpty() || ! names.contains(deviceName))
+        return;
+
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.inputDeviceName = deviceName;
+    setup.outputDeviceName = deviceName;
+    setup.inputChannels.setRange(0, 6, true);
+    setup.outputChannels.setRange(0, 6, true);
+    setup.sampleRate = 0;
+    setup.bufferSize = 0;
+
+    const auto error = deviceManager.setAudioDeviceSetup(setup, true);
+    if (error.isNotEmpty())
+        spdlog::warn("ASIO reconnect failed for '{}': {}", deviceName.toStdString(), error.toStdString());
+    else
+        spdlog::info("ASIO device reconnected: {}", deviceName.toStdString());
+}
+
 void MainComponent::selectAsioDevice(const juce::String& deviceName)
 {
     deviceManager.setCurrentAudioDeviceType("ASIO", true);
@@ -1186,10 +1286,24 @@ void MainComponent::selectAsioDevice(const juce::String& deviceName)
     if (deviceName.isEmpty())
     {
         selectedAsioDeviceName = {};
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        auto activeName = setup.outputDeviceName.isNotEmpty() ? setup.outputDeviceName
+                                                              : setup.inputDeviceName;
+        if (activeName.isNotEmpty())
+        {
+            const juce::ScopedLock lock(audioDeviceStateLock);
+            asioReconnectDeviceName = activeName;
+        }
         appProperties.getUserSettings()->setValue("asioDeviceName", "");
         appProperties.saveIfNeeded();
-        spdlog::info("ASIO device set to system default");
+        spdlog::info("ASIO system default selected: {}",
+                     activeName.isNotEmpty() ? activeName.toStdString() : "no active device");
         return;
+    }
+
+    {
+        const juce::ScopedLock lock(audioDeviceStateLock);
+        asioReconnectDeviceName = deviceName;
     }
 
     juce::AudioDeviceManager::AudioDeviceSetup setup;
@@ -1464,6 +1578,13 @@ void MainComponent::updateSpectrum()
 {
     if (spectrumMode == SpectrumMode::off)
         return;
+
+    if (! audioProcessingReady.load(std::memory_order_acquire))
+    {
+        for (auto& db : spectrumDb)
+            db = smoothBallistic (db, -100.0f, 0.6f, 0.15f);
+        return;
+    }
 
     const int mask = spectrumFftSize - 1;
     int writePos = spectrumWritePos.load(std::memory_order_acquire);

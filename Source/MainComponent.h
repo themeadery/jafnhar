@@ -15,7 +15,8 @@ class LogWindow;
 
 class MainComponent  : public juce::AudioAppComponent,
                        public juce::Timer,
-                       public juce::MidiInputCallback
+                       public juce::MidiInputCallback,
+                       public juce::ChangeListener
 {
 public:
     //==============================================================================
@@ -26,6 +27,7 @@ public:
     void prepareToPlay (int samplesPerBlockExpected, double sampleRate) override;
     void getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferToFill) override;
     void releaseResources() override;
+    void changeListenerCallback (juce::ChangeBroadcaster* source) override;
 
     //==============================================================================
     void paint (juce::Graphics& g) override;
@@ -234,6 +236,7 @@ private:
     void openMidiDevice(const juce::String& identifier);
     juce::StringArray getAsioDeviceNames();
     void selectAsioDevice(const juce::String& deviceName);
+    void tryReconnectAsioDevice();
 
     float inputLevels[6] = {};
     float outputLevels[6] = {};
@@ -320,6 +323,11 @@ private:
 
     float uiScale = 1.0f;
     bool noDeviceLogged = false;
+    std::atomic<bool> audioProcessingReady { false };
+    juce::uint32 lastAudioDeviceRetryMs = 0;
+    juce::CriticalSection audioDeviceStateLock;
+    juce::String activeAudioDeviceName;
+    juce::String asioReconnectDeviceName;
     juce::String lastDeviceName;
     juce::String lastMidiDeviceName;
     juce::ComponentDragger windowDragger;
