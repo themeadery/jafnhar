@@ -363,6 +363,8 @@ MigrationBackup/
 FodyWeavers.xsd
 /Builds/VisualStudio2026/plot_freq.py
 /Builds/VisualStudio2026/freq_response.csv
+/JuceLibraryCode/GeneratedVersion.h
+/Builds/VisualStudio2026/GeneratedVersion.rc
 /AGENTS.md
 /deploy
 /plot_freq.py

@@ -8,4 +8,7 @@
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
+  <Target Name="GenerateAppVersion" BeforeTargets="PrepareForBuild">
+    <Exec Command="python &quot;$(MSBuildThisFileDirectory)..\..\scripts\generate_version.py&quot; --root &quot;$(MSBuildThisFileDirectory)..\..&quot;" />
+  </Target>
 </Project>

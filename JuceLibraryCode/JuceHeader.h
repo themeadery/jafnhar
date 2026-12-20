@@ -28,6 +28,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include "BinaryData.h"
+#include "GeneratedVersion.h"
 
 #if defined (JUCE_PROJUCER_VERSION) && JUCE_PROJUCER_VERSION < JUCE_VERSION
  /** If you've hit this error then the version of the Projucer that was used to generate this project is
@@ -44,7 +45,7 @@ namespace ProjectInfo
 {
     const char* const  projectName    = "jafnhar";
     const char* const  companyName    = "The Meadery";
-    const char* const  versionString  = "0.4.1";
-    const int          versionNumber  = 0x401;
+    const char* const  versionString  = appVersion::string;
+    const int          versionNumber  = appVersion::number;
 }
 #endif
